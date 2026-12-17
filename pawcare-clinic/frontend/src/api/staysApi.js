@@ -35,3 +35,17 @@ export async function cancelStay(id) {
     })
   );
 }
+
+export async function rescheduleStay(id, newDate) {
+  return parseResponse(
+    await fetch(`/api/stays/${id}/reschedule`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ newDate }),
+    })
+  );
+}
+
+export async function fetchStayHistory(id) {
+  return parseResponse(await fetch(`/api/stays/${id}/history`));
+}

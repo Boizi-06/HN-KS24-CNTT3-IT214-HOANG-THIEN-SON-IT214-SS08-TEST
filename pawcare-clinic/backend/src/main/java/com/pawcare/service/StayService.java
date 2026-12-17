@@ -1,30 +1,40 @@
 package com.pawcare.service;
 
 import com.pawcare.dto.CreateStayRequest;
+import com.pawcare.dto.RescheduleStayRequest;
 import com.pawcare.exception.ApiException;
 import com.pawcare.model.KennelType;
+import com.pawcare.model.RescheduleHistory;
 import com.pawcare.model.Stay;
 import com.pawcare.model.StayStatus;
+import com.pawcare.repository.RescheduleHistoryRepository;
 import com.pawcare.repository.StayRepository;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class StayService {
   public static final int MAX_CAPACITY_PER_TYPE = 4;
+  public static final int MAX_RESCHEDULE_COUNT = 2;
 
   private final StayRepository stayRepository;
+  private final RescheduleHistoryRepository rescheduleHistoryRepository;
   private final String configuredToday;
 
   public StayService(
       StayRepository stayRepository,
+      RescheduleHistoryRepository rescheduleHistoryRepository,
       @Value("${pawcare.today:2026-12-20}") String configuredToday) {
     this.stayRepository = stayRepository;
+    this.rescheduleHistoryRepository = rescheduleHistoryRepository;
     this.configuredToday = configuredToday;
   }
 
@@ -72,6 +82,76 @@ public class StayService {
     }
     stay.setStatus(StayStatus.CANCELLED);
     return stayRepository.save(stay);
+  }
+
+  public int calculateRescheduleFee(int totalPrice, long daysBefore) {
+    if (daysBefore >= 3) {
+      return 0;
+    }
+    if (daysBefore >= 1) {
+      return (int) Math.round(totalPrice * 0.15);
+    }
+    return (int) Math.round(totalPrice * 0.30);
+  }
+
+  @Transactional
+  public Map<String, Object> rescheduleStay(Long stayId, RescheduleStayRequest request) {
+    String rawNewDate = request == null ? null : request.getNewDate();
+    LocalDate newDate = parseStrictDate(rawNewDate, "newDate");
+    LocalDate today = getToday();
+    if (newDate.isBefore(today)) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "newDate cannot be before TODAY");
+    }
+
+    Stay stay = stayRepository.findById(stayId)
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Stay not found"));
+    if (stay.getStatus() != StayStatus.BOOKED) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only BOOKED stays can be rescheduled");
+    }
+    if (newDate.equals(stay.getCheckInDate())) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "newDate must differ from current checkInDate");
+    }
+    if (stay.getRescheduleCount() >= MAX_RESCHEDULE_COUNT) {
+      throw new ApiException(HttpStatus.CONFLICT, "Maximum reschedule limit (2) reached");
+    }
+
+    long daysBefore = ChronoUnit.DAYS.between(today, stay.getCheckInDate());
+    if (daysBefore < 0) {
+      throw new ApiException(HttpStatus.CONFLICT, "Cannot reschedule a stay whose check-in date has passed");
+    }
+
+    long usedCapacity = stayRepository.countByCheckInDateAndKennelTypeAndStatus(
+        newDate, stay.getKennelType(), StayStatus.BOOKED);
+    if (usedCapacity >= MAX_CAPACITY_PER_TYPE) {
+      throw new ApiException(HttpStatus.CONFLICT, "No available kennels of this type on the new date");
+    }
+
+    LocalDate oldDate = stay.getCheckInDate();
+    int fee = calculateRescheduleFee(stay.getTotalPrice(), daysBefore);
+
+    stay.setCheckInDate(newDate);
+    stay.setRescheduleCount(stay.getRescheduleCount() + 1);
+    stay.setTotalFee(stay.getTotalFee() + fee);
+    Stay savedStay = stayRepository.save(stay);
+
+    RescheduleHistory record = new RescheduleHistory();
+    record.setStayId(stayId);
+    record.setOldDate(oldDate);
+    record.setNewDate(newDate);
+    record.setDaysBefore((int) daysBefore);
+    record.setFee(fee);
+    record.setRescheduledOn(today);
+    rescheduleHistoryRepository.save(record);
+
+    List<RescheduleHistory> history = rescheduleHistoryRepository.findByStayIdOrderByIdAsc(stayId);
+    return Map.of("stay", savedStay, "fee", fee, "history", history);
+  }
+
+  public List<RescheduleHistory> getStayHistory(Long stayId) {
+    if (!stayRepository.existsById(stayId)) {
+      throw new ApiException(HttpStatus.NOT_FOUND, "Stay not found");
+    }
+    return rescheduleHistoryRepository.findByStayIdOrderByIdAsc(stayId);
   }
 
   public Stay createStay(CreateStayRequest request) {
