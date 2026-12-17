@@ -3,7 +3,7 @@
 - **Mã đề:** 01
 - **Họ và tên:** Hoàng Thiên Sơn
 - **Lớp:** HN-K24-CNTT3
-- **Link repository GitHub:** (Điền link repo `[Tên Lớp]_AIDD_Hackathon01`)
+- **Link repository GitHub:** http://github.com/Boizi-06/K24-CNTT3_AIDD_Hackathon01-Test
 - **Hệ điều hành:** macOS (Apple Silicon)
 - **Phiên bản Java, Node.js:** OpenJDK 21.0.12.1 (target Java 17), Node.js v26.11.1
 

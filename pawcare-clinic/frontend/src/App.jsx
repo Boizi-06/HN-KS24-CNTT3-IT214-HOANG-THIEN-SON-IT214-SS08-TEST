@@ -13,7 +13,7 @@ import {
 const INITIAL_FORM = {
   petName: "",
   ownerName: "",
-  kennelType: "SMALL",
+  kennelType: "SMALL ",
   checkInDate: "2026-12-24",
   nights: 2,
 };
