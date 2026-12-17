@@ -1,8 +1,8 @@
 # PHIẾU NỘP BÀI – HACKATHON 01
 
 - **Mã đề:** 01
-- **Họ và tên:** (Điền họ và tên)
-- **Lớp:** (Điền lớp)
+- **Họ và tên:** Hoàng Thiên Sơn
+- **Lớp:** HN-K24-CNTT3
 - **Link repository GitHub:** (Điền link repo `[Tên Lớp]_AIDD_Hackathon01`)
 - **Hệ điều hành:** macOS (Apple Silicon)
 - **Phiên bản Java, Node.js:** OpenJDK 21.0.12.1 (target Java 17), Node.js v26.11.1
