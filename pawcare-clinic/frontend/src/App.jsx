@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import {
   cancelStay,
+  completeStay,
   createStay,
+  fetchDailyReport,
   fetchHealth,
   fetchStayHistory,
   fetchStays,
@@ -25,8 +27,12 @@ export default function App() {
   const [banner, setBanner] = useState(null);
   const [rescheduleTarget, setRescheduleTarget] = useState(null);
   const [newDateInput, setNewDateInput] = useState("");
+  const [completeTarget, setCompleteTarget] = useState(null);
+  const [loyaltyCodeInput, setLoyaltyCodeInput] = useState("");
   const [historyStay, setHistoryStay] = useState(null);
   const [historyItems, setHistoryItems] = useState([]);
+  const [reportDate, setReportDate] = useState("2026-12-19");
+  const [dailyReport, setDailyReport] = useState(null);
 
   async function refreshList(nextStatus = statusFilter, nextPetName = petNameFilter) {
     try {
@@ -68,8 +74,47 @@ export default function App() {
   }
 
   function openReschedule(stay) {
+    setCompleteTarget(null);
     setRescheduleTarget(stay);
     setNewDateInput(stay.checkInDate);
+  }
+
+  function openComplete(stay) {
+    setRescheduleTarget(null);
+    setCompleteTarget(stay);
+    setLoyaltyCodeInput("");
+  }
+
+  async function handleCompleteSubmit(event) {
+    event.preventDefault();
+    if (!completeTarget) return;
+    try {
+      const data = await completeStay(completeTarget.id, loyaltyCodeInput);
+      setBanner({
+        type: "ok",
+        text: `Đã hoàn tất đơn #${data.stay.id} — Giảm: ${data.stay.discount.toLocaleString("vi-VN")} VND, Thực thu: ${data.stay.finalAmount.toLocaleString("vi-VN")} VND`,
+      });
+      setCompleteTarget(null);
+      setLoyaltyCodeInput("");
+      await refreshList();
+      if (dailyReport && dailyReport.date === data.stay.completedDate) {
+        const updatedReport = await fetchDailyReport(dailyReport.date);
+        setDailyReport(updatedReport);
+      }
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  async function handleFetchReport(event) {
+    event.preventDefault();
+    try {
+      const data = await fetchDailyReport(reportDate);
+      setDailyReport(data);
+      setBanner(null);
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
   }
 
   async function handleRescheduleSubmit(event) {
@@ -171,68 +216,111 @@ export default function App() {
           </button>
         </div>
 
-        <table>
-          <thead>
-            <tr>
-              <th>ID</th>
-              <th>Thú cưng</th>
-              <th>Chủ nuôi</th>
-              <th>Chuồng</th>
-              <th>Ngày nhận</th>
-              <th>Số đêm</th>
-              <th>Tổng tiền</th>
-              <th>Phí đổi</th>
-              <th>Số lần đổi</th>
-              <th>Trạng thái</th>
-              <th>Thao tác</th>
-            </tr>
-          </thead>
-          <tbody>
-            {stays.map((stay) => (
-              <tr key={stay.id}>
-                <td>{stay.id}</td>
-                <td>{stay.petName}</td>
-                <td>{stay.ownerName}</td>
-                <td>{stay.kennelType}</td>
-                <td>{stay.checkInDate}</td>
-                <td>{stay.nights}</td>
-                <td>{stay.totalPrice.toLocaleString("vi-VN")}</td>
-                <td>{(stay.totalFee || 0).toLocaleString("vi-VN")}</td>
-                <td>{stay.rescheduleCount || 0}</td>
-                <td>{stay.status}</td>
-                <td>
-                  <div className="action-row">
-                    {stay.status === "BOOKED" && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => openReschedule(stay)}
-                        >
-                          Đổi ngày
-                        </button>
-                        <button
-                          type="button"
-                          className="secondary"
-                          onClick={() => handleCancel(stay)}
-                        >
-                          Huỷ
-                        </button>
-                      </>
-                    )}
-                    <button
-                      type="button"
-                      className="secondary"
-                      onClick={() => handleViewHistory(stay)}
-                    >
-                      Lịch sử
-                    </button>
-                  </div>
-                </td>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Thú cưng</th>
+                <th>Chủ nuôi</th>
+                <th>Chuồng</th>
+                <th>Ngày nhận</th>
+                <th>Số đêm</th>
+                <th>Tổng tiền</th>
+                <th>Phí đổi</th>
+                <th>Lần đổi</th>
+                <th>Giảm giá</th>
+                <th>Thực thu</th>
+                <th>Trạng thái</th>
+                <th>Thao tác</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {stays.map((stay) => (
+                <tr key={stay.id}>
+                  <td>{stay.id}</td>
+                  <td>{stay.petName}</td>
+                  <td>{stay.ownerName}</td>
+                  <td>{stay.kennelType}</td>
+                  <td>{stay.checkInDate}</td>
+                  <td>{stay.nights}</td>
+                  <td>{stay.totalPrice.toLocaleString("vi-VN")}</td>
+                  <td>{(stay.totalFee || 0).toLocaleString("vi-VN")}</td>
+                  <td>{stay.rescheduleCount || 0}</td>
+                  <td>{(stay.discount || 0).toLocaleString("vi-VN")}</td>
+                  <td>{(stay.finalAmount || 0).toLocaleString("vi-VN")}</td>
+                  <td>
+                    {stay.status}
+                    {stay.completedDate ? ` (${stay.completedDate})` : ""}
+                  </td>
+                  <td>
+                    <div className="action-row">
+                      {stay.status === "BOOKED" && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => openReschedule(stay)}
+                          >
+                            Đổi ngày
+                          </button>
+                          <button
+                            type="button"
+                            className="success"
+                            onClick={() => openComplete(stay)}
+                          >
+                            Hoàn tất
+                          </button>
+                          <button
+                            type="button"
+                            className="secondary"
+                            onClick={() => handleCancel(stay)}
+                          >
+                            Huỷ
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => handleViewHistory(stay)}
+                      >
+                        Lịch sử
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
+
+      {completeTarget && (
+        <div className="card">
+          <h3>
+            Hoàn tất đơn #{completeTarget.id} ({completeTarget.petName}, {completeTarget.nights} đêm,{" "}
+            tổng tiền {completeTarget.totalPrice.toLocaleString("vi-VN")} VND, phí đổi{" "}
+            {(completeTarget.totalFee || 0).toLocaleString("vi-VN")} VND)
+          </h3>
+          <form className="filter-row" onSubmit={handleCompleteSubmit}>
+            <input
+              placeholder="Mã ưu đãi (tuỳ chọn, VD: PAW10)"
+              value={loyaltyCodeInput}
+              onChange={(e) => setLoyaltyCodeInput(e.target.value)}
+            />
+            <button type="submit" className="success">
+              Xác nhận hoàn tất
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => setCompleteTarget(null)}
+            >
+              Đóng
+            </button>
+          </form>
+        </div>
+      )}
 
       {rescheduleTarget && (
         <div className="card">
@@ -303,6 +391,58 @@ export default function App() {
           )}
         </div>
       )}
+
+      <div className="card">
+        <h3>Báo cáo công suất & doanh thu theo ngày</h3>
+        <form className="filter-row" onSubmit={handleFetchReport}>
+          <input
+            type="date"
+            value={reportDate}
+            onChange={(e) => setReportDate(e.target.value)}
+          />
+          <button type="submit">Xem báo cáo</button>
+        </form>
+
+        {dailyReport && (
+          <div className="report-grid">
+            <div className="report-box">
+              <h4>Công suất ngày {dailyReport.date}</h4>
+              <p>
+                Chuồng SMALL: <strong>{dailyReport.capacity.small.booked}</strong> /{" "}
+                {dailyReport.capacity.maxPerType} đã đặt (còn trống{" "}
+                <strong>{dailyReport.capacity.small.available}</strong> chỗ)
+              </p>
+              <p>
+                Chuồng LARGE: <strong>{dailyReport.capacity.large.booked}</strong> /{" "}
+                {dailyReport.capacity.maxPerType} đã đặt (còn trống{" "}
+                <strong>{dailyReport.capacity.large.available}</strong> chỗ)
+              </p>
+            </div>
+            <div className="report-box">
+              <h4>Doanh thu hoàn tất ngày {dailyReport.date}</h4>
+              <p>
+                Số đơn hoàn tất: <strong>{dailyReport.revenue.completedCount}</strong>
+              </p>
+              <p>
+                Tổng tiền phòng (totalPrice):{" "}
+                <strong>{dailyReport.revenue.totalPrice.toLocaleString("vi-VN")} VND</strong>
+              </p>
+              <p>
+                Tổng phí đổi (totalFee):{" "}
+                <strong>{dailyReport.revenue.totalFee.toLocaleString("vi-VN")} VND</strong>
+              </p>
+              <p>
+                Tổng giảm giá (discount):{" "}
+                <strong>{dailyReport.revenue.totalDiscount.toLocaleString("vi-VN")} VND</strong>
+              </p>
+              <p>
+                Tổng thực thu (finalAmount):{" "}
+                <strong>{dailyReport.revenue.totalFinalAmount.toLocaleString("vi-VN")} VND</strong>
+              </p>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

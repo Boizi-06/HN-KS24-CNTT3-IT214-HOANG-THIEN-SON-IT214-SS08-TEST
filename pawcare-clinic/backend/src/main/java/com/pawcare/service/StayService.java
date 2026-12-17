@@ -1,5 +1,6 @@
 package com.pawcare.service;
 
+import com.pawcare.dto.CompleteStayRequest;
 import com.pawcare.dto.CreateStayRequest;
 import com.pawcare.dto.RescheduleStayRequest;
 import com.pawcare.exception.ApiException;
@@ -24,6 +25,8 @@ import org.springframework.transaction.annotation.Transactional;
 public class StayService {
   public static final int MAX_CAPACITY_PER_TYPE = 4;
   public static final int MAX_RESCHEDULE_COUNT = 2;
+  public static final int MAX_LOYALTY_DISCOUNT = 100_000;
+  public static final String VALID_LOYALTY_CODE = "PAW10";
 
   private final StayRepository stayRepository;
   private final RescheduleHistoryRepository rescheduleHistoryRepository;
@@ -152,6 +155,77 @@ public class StayService {
       throw new ApiException(HttpStatus.NOT_FOUND, "Stay not found");
     }
     return rescheduleHistoryRepository.findByStayIdOrderByIdAsc(stayId);
+  }
+
+  @Transactional
+  public Stay completeStay(Long stayId, CompleteStayRequest request) {
+    Stay stay = stayRepository.findById(stayId)
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Stay not found"));
+    if (stay.getStatus() != StayStatus.BOOKED) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only BOOKED stays can be completed");
+    }
+    LocalDate today = getToday();
+    if (stay.getCheckInDate().isAfter(today)) {
+      throw new ApiException(HttpStatus.CONFLICT, "Cannot complete a stay before its check-in date");
+    }
+
+    String rawCode = request == null ? null : request.getLoyaltyCode();
+    int discount = 0;
+    if (rawCode != null && !rawCode.trim().isEmpty()) {
+      String code = rawCode.trim();
+      if (!VALID_LOYALTY_CODE.equals(code)) {
+        throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid loyaltyCode: " + code);
+      }
+      if (stay.getNights() < 2) {
+        throw new ApiException(HttpStatus.BAD_REQUEST, "PAW10 requires a stay of at least 2 nights");
+      }
+      int tenPercent = (int) Math.round(stay.getTotalPrice() * 0.10);
+      discount = Math.min(MAX_LOYALTY_DISCOUNT, tenPercent);
+    }
+
+    int finalAmount = stay.getTotalPrice() + stay.getTotalFee() - discount;
+    stay.setDiscount(discount);
+    stay.setFinalAmount(finalAmount);
+    stay.setStatus(StayStatus.COMPLETED);
+    stay.setCompletedDate(today);
+    return stayRepository.save(stay);
+  }
+
+  public Map<String, Object> getDailyReport(String rawDate) {
+    LocalDate reportDate = parseStrictDate(rawDate, "date");
+
+    long smallBooked = stayRepository.countByCheckInDateAndKennelTypeAndStatus(
+        reportDate, KennelType.SMALL, StayStatus.BOOKED);
+    long largeBooked = stayRepository.countByCheckInDateAndKennelTypeAndStatus(
+        reportDate, KennelType.LARGE, StayStatus.BOOKED);
+    long smallAvailable = Math.max(0, MAX_CAPACITY_PER_TYPE - smallBooked);
+    long largeAvailable = Math.max(0, MAX_CAPACITY_PER_TYPE - largeBooked);
+
+    List<Stay> completedStays = stayRepository.findByCompletedDateAndStatus(reportDate, StayStatus.COMPLETED);
+    long totalPrice = 0;
+    long totalFee = 0;
+    long totalDiscount = 0;
+    long totalFinalAmount = 0;
+    for (Stay stay : completedStays) {
+      totalPrice += stay.getTotalPrice();
+      totalFee += stay.getTotalFee();
+      totalDiscount += stay.getDiscount();
+      totalFinalAmount += stay.getFinalAmount();
+    }
+
+    Map<String, Object> capacity = Map.of(
+        "maxPerType", MAX_CAPACITY_PER_TYPE,
+        "small", Map.of("booked", smallBooked, "available", smallAvailable),
+        "large", Map.of("booked", largeBooked, "available", largeAvailable));
+
+    Map<String, Object> revenue = Map.of(
+        "completedCount", completedStays.size(),
+        "totalPrice", totalPrice,
+        "totalFee", totalFee,
+        "totalDiscount", totalDiscount,
+        "totalFinalAmount", totalFinalAmount);
+
+    return Map.of("date", reportDate.toString(), "capacity", capacity, "revenue", revenue);
   }
 
   public Stay createStay(CreateStayRequest request) {
