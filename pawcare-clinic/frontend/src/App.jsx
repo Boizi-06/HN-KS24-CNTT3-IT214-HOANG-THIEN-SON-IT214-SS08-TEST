@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { createStay, fetchHealth, fetchStays } from "./api/staysApi";
+import { cancelStay, createStay, fetchHealth, fetchStays } from "./api/staysApi";
 
 const INITIAL_FORM = {
   petName: "",
@@ -14,13 +14,14 @@ export default function App() {
   const [stays, setStays] = useState([]);
   const [form, setForm] = useState(INITIAL_FORM);
   const [statusFilter, setStatusFilter] = useState("");
+  const [petNameFilter, setPetNameFilter] = useState("");
   const [banner, setBanner] = useState(null);
 
-  async function refreshList(nextStatus = statusFilter) {
+  async function refreshList(nextStatus = statusFilter, nextPetName = petNameFilter) {
     try {
       const [healthData, staysData] = await Promise.all([
         fetchHealth(),
-        fetchStays({ status: nextStatus }),
+        fetchStays({ status: nextStatus, petName: nextPetName }),
       ]);
       setToday(healthData.today);
       setStays(staysData.stays);
@@ -39,6 +40,16 @@ export default function App() {
       const data = await createStay({ ...form, nights: Number(form.nights) });
       setBanner({ type: "ok", text: `Đã tạo đơn #${data.stay.id}` });
       setForm(INITIAL_FORM);
+      await refreshList();
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  async function handleCancel(stay) {
+    try {
+      const data = await cancelStay(stay.id);
+      setBanner({ type: "ok", text: `Đã huỷ đơn #${data.stay.id} (${data.stay.petName})` });
       await refreshList();
     } catch (err) {
       setBanner({ type: "err", text: err.message });
@@ -95,13 +106,23 @@ export default function App() {
       <div className="card">
         <h3>Danh sách đơn lưu trú</h3>
         <div className="filter-row">
+          <input
+            placeholder="Tìm theo tên thú cưng..."
+            value={petNameFilter}
+            onChange={(e) => setPetNameFilter(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                refreshList(statusFilter, petNameFilter);
+              }
+            }}
+          />
           <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
             <option value="">Tất cả trạng thái</option>
             <option value="BOOKED">BOOKED</option>
             <option value="CANCELLED">CANCELLED</option>
             <option value="COMPLETED">COMPLETED</option>
           </select>
-          <button type="button" onClick={() => refreshList(statusFilter)}>
+          <button type="button" onClick={() => refreshList(statusFilter, petNameFilter)}>
             Lọc
           </button>
         </div>
@@ -119,6 +140,7 @@ export default function App() {
               <th>Phí đổi</th>
               <th>Số lần đổi</th>
               <th>Trạng thái</th>
+              <th>Thao tác</th>
             </tr>
           </thead>
           <tbody>
@@ -134,6 +156,17 @@ export default function App() {
                 <td>{(stay.totalFee || 0).toLocaleString("vi-VN")}</td>
                 <td>{stay.rescheduleCount || 0}</td>
                 <td>{stay.status}</td>
+                <td>
+                  {stay.status === "BOOKED" && (
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => handleCancel(stay)}
+                    >
+                      Huỷ
+                    </button>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
